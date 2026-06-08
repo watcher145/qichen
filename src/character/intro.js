@@ -1,0 +1,15 @@
+export const characterIntro = {
+	qichen_zhaoyi: "设计：欢愉与希望",
+	qichen_liuyan: "设计：欢愉与希望",
+	qichen_xuyou: "设计：欢愉与希望",
+	qichen_yufan: "设计：欢愉与希望",
+	qichen_zhaofan: "设计：欢愉与希望",
+	qichen_xusi: "设计：欢愉与希望",
+	qichen_yanpu: "设计：欢愉与希望",
+	qichen_maozeng: "设计：欢愉与希望",
+	qichen_laigong: "设计：欢愉与希望",
+	qichen_haopu: "设计：欢愉与希望",
+	qichen_sunxin: "设计：欢愉与希望",
+	qichen_zhaorong: "设计：欢愉与希望",
+	qichen_dengyang: "设计：欢愉与希望",
+};

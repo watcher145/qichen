@@ -1,0 +1,15 @@
+export const characterTitle = {
+	qichen_zhaoyi: "长揖不拜",
+	qichen_liuyan: "奢疑招祸",
+	qichen_xuyou: "狂言遭戮",
+	qichen_yufan: "犯颜而谪",
+	qichen_zhaofan: "拙攀狭肠",
+	qichen_xusi: "求田问舍",
+	qichen_yanpu: "识势随变",
+	qichen_maozeng: "蒹葭倚玉树",
+	qichen_laigong: "携表劝进",
+	qichen_haopu: "背节终悔",
+	qichen_sunxin: "伏昏莽陷",
+	qichen_zhaorong: "无才饭袋",
+	qichen_dengyang: "浮虚妒伥",
+};
