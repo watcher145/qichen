@@ -2315,15 +2315,15 @@ export const skills = {
                 },
                 trigger: {
                     player: ["loseAfter", "gainAfter"],
-                    global: "loseAsyncAfter",
+                    global: ["equipAfter", "addJudgeAfter", "loseAsyncAfter", "addToExpansionAfter"],
                 },
                 forced: true,
-                getDiscardedHearts(event, player) {
-                    if (event.type !== "discard" || event.getlx === false || typeof event.getl !== "function") {
+                getLostHearts(event, player) {
+                    if (typeof event.getl !== "function") {
                         return [];
                     }
                     const lost = event.getl(player)?.cards2 || [];
-                    return lost.filter(card => get.position(card, true) == "d" && get.suit(card, player) == "heart");
+                    return lost.filter(card => get.suit(card, player) == "heart");
                 },
                 gainedFromOthers(event, player) {
                     if (event.name != "gain" || event.player != player) {
@@ -2362,7 +2362,7 @@ export const skills = {
                     if (player.storage.qichen_zhenshi_busy) {
                         return false;
                     }
-                    return lib.skill.qichen_zhenshi.getDiscardedHearts(event, player).length > 0 || lib.skill.qichen_zhenshi.gainedFromOthers(event, player);
+                    return lib.skill.qichen_zhenshi.getLostHearts(event, player).length > 0 || lib.skill.qichen_zhenshi.gainedFromOthers(event, player);
                 },
                 async content(event, trigger, player) {
                     player.storage.qichen_zhenshi_busy = true;
