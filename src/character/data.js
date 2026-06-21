@@ -94,7 +94,7 @@ export const characterData = {
 		hp: 5,
 		maxHp: 5,
 		hujia: 0,
-		skills: ["leilu", "kuaiyong"],
+		skills: ["pingpo", "kuaiyong"],
 	},
 	qichen_dengyang: {
 		sex: "male",

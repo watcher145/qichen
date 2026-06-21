@@ -2,55 +2,36 @@ import { lib, game, ui, get, ai, _status } from "noname";
 import { getLeiluMarkIntro } from "../translate/dynamicTranslate.js";
 
 function jizao_markShown(player, cards) {
+	game.log(player, "【嫉躁-记录展示 前】", "待记入:", cards?.map(c => c.cardid) ?? "无", "已有:", player.storage.jizao_shown?.slice() ?? []);
 	player.storage.jizao_shown ??= [];
 	for (const card of cards ?? []) {
 		if (card?.cardid != null && !player.storage.jizao_shown.includes(card.cardid)) {
 			player.storage.jizao_shown.push(card.cardid);
 		}
 	}
+	game.log(player, "【嫉躁-记录展示 后】", "jizao_shown:", player.storage.jizao_shown.slice());
 }
 
-function jizao_getDiscardCards(event) {
-	const cards = [];
-	if (event.name === "cardsDiscard") {
-		cards.addArray(event.cards?.filterInD("d") ?? []);
-		if (event.cards2?.length) {
-			cards.addArray(event.cards2.filterInD("d"));
-		}
-	} else {
-		cards.addArray(event.cards?.filterInD("d") ?? []);
-		if (event.type === "discard") {
-			const pile = event.getl?.(event.player);
-			cards.addArray(pile?.cards2?.filterInD?.("d") ?? []);
-		}
-	}
-	return cards.unique();
-}
 
 function jizao_wasShown(player, card) {
 	return card?.cardid != null && player.storage.jizao_shown?.includes(card.cardid);
+}
+
+function jizao_getDiscarded(event) {
+	if (typeof event.getd === "function") {
+		const result = event.getd() ?? [];
+		game.log("【嫉躁-取弃牌 getd分支】", "事件:", event.name, "结果:", result.map(c => c.cardid));
+		return result;
+	}
+	const result = (event.cards ?? []).filter(c => get.position(c, true) === "d");
+	game.log("【嫉躁-取弃牌 cards分支】", "事件:", event.name, "event.cards长度:", event.cards?.length ?? 0, "在弃牌堆:", result.map(c => c.cardid));
+	return result;
 }
 
 function fuyi_zoneCount(target) {
 	return target.countCards("h") + target.countCards("e") + target.countCards("j");
 }
 
-function fuyi_getMinorityEntry(shown) {
-	const colors = shown.map((entry) => get.color(entry.card));
-	const unique = colors.unique();
-	if (unique.length !== 2) {
-		return null;
-	}
-	const counts = {};
-	for (const color of colors) {
-		counts[color] = (counts[color] || 0) + 1;
-	}
-	const minority = Object.keys(counts).find((color) => counts[color] === 1);
-	if (!minority) {
-		return null;
-	}
-	return shown.find((entry) => get.color(entry.card) === minority) ?? null;
-}
 
 function danshi_isCard(card, player) {
 	if (!card) return false;
@@ -2764,18 +2745,16 @@ export const skills = {
             },
             mangxian_state: {
                 trigger: {
-                    player: "linkAfter",
+                    player: ["linkAfter", "equipAfter"],
                 },
-                direct: true,
+                forced: true,
                 filter(event, player) {
-                    // linkAfter 在「解除连环」后 isLinked 已为 false，仅「进入横置」后为 true
-                    return player.isIn() && player.isLinked();
+                    if (!player.isIn()) return false;
+                    if (event.name === "linkAfter") return player.isLinked();
+                    return true;
                 },
                 async content(event, trigger, player) {
-                    const ok = await player.chooseBool("〖莽陷〗：是否失去1点体力，获得2点护甲？").set("ai", () => false).forResult();
-                    if (!ok.bool) return;
-                    await player.loseHp(1);
-                    await player.changeHujia(2);
+                    await player.changeHujia(1);
                 },
                 "skill_id": "mangxian_state",
                 sub: true,
@@ -3057,7 +3036,7 @@ export const skills = {
                             return event.cards?.filterInD("d").length > 0;
                         },
                         async content(event, trigger, player) {
-                            const edible = new Set(["jiu", "tao", "wugu", "shunshou", "taoyuan"]);
+                            const edible = new Set(["jiu", "tao", "wugu", "shunshou", "taoyuan", ...(player.storage.pingpo_edible_round ?? [])]);
                             const cards = trigger.cards.filterInD("d");
                             if (typeof player.storage.kuaiyong_use_discard_count !== "object" || !player.storage.kuaiyong_use_discard_count) {
                                 player.storage.kuaiyong_use_discard_count = {};
@@ -3107,126 +3086,67 @@ export const skills = {
 
             qichen_fuhun: {
                 locked: true,
-                group: ["qichen_fuhun_main", "qichen_fuhun_recover"],
+                group: ["qichen_fuhun_dmg", "qichen_fuhun_end"],
                 subSkill: {
-                    main: {
-                        trigger: {
-                            player: "damageEnd",
-                        },
+                    dmg: {
+                        trigger: { player: "damageBefore" },
                         forced: true,
                         popup: false,
-                        forceDie: true,
                         filter(event, player) {
-                            return player.isIn();
+                            return player.isIn() && player.hujia > 0;
                         },
                         async content(event, trigger, player) {
                             player.logSkill("qichen_fuhun");
-                            await player.link(false);
-                            await player.turnOver(false);
-                            const equips = player.getCards("e");
-                            if (equips.length) {
-                                await player.gain(equips, "gain2");
-                            }
                             const n = player.hujia;
-                            if (player.hujia > 0) {
-                                await player.changeHujia(-player.hujia);
-                            }
-                            const natureMap = {
-                                火杀: "fire",
-                                雷杀: "thunder",
-                                冰杀: "ice",
-                            };
-                            player.storage.qichen_fuhun_sha_phase = true;
-                            try {
-                                for (let i = 0; i < n; i++) {
-                                    if (!player.isIn()) {
-                                        break;
-                                    }
-                                    const pick = await player
-                                        .chooseControl("火杀", "雷杀", "冰杀")
-                                        .set("prompt", `〖伏昏〗：选择第${get.cnNumber(i + 1)}张属性杀的属性`)
-                                        .set("ai", () => "火杀")
-                                        .forResult();
-                                    const nature = natureMap[pick.control] || "fire";
-                                    await player.chooseUseTarget({ name: "sha", nature, isCard: true }, true, false);
-                                }
-                            } finally {
-                                delete player.storage.qichen_fuhun_sha_phase;
-                            }
-                            if (!player.isIn()) {
-                                return;
-                            }
-                            const others = game
-                                .filterPlayer((cur) => cur.isIn() && cur != player && cur.inRange(player))
-                                .sortBySeat(player);
-                            for (const cur of others) {
-                                if (!player.isIn()) {
-                                    break;
-                                }
-                                const hasCard =
-                                    cur.countCards("he", (c) => get.type(c, null, false) != "basic" && lib.filter.cardDiscardable(c, cur, "qichen_fuhun")) > 0;
-                                const canSha = cur.canUse({ name: "sha", isCard: true }, player, false);
-                                if (!hasCard || !canSha) {
-                                    continue;
-                                }
-                                const ask = await cur
-                                    .chooseBool(
-                                        `〖伏昏〗：是否弃置一张非基本牌，视为对${get.translation(player)}使用一张【杀】？`
-                                    )
-                                    .set("ai", () => get.attitude(cur, player) < 0)
-                                    .forResult();
-                                if (!ask.bool) {
-                                    continue;
-                                }
-                                const r = await cur
-                                    .chooseToDiscard(
-                                        1,
-                                        "he",
-                                        (c) =>
-                                            get.type(c, null, false) != "basic" &&
-                                            lib.filter.cardDiscardable(c, cur, "qichen_fuhun"),
-                                        false
-                                    )
-                                    .set("prompt", "〖伏昏〗：弃置一张非基本牌")
-                                    .forResult();
-                                if (
-                                    r.bool &&
-                                    r.cards?.length &&
-                                    cur.isIn() &&
-                                    player.isIn() &&
-                                    cur.canUse({ name: "sha", isCard: true }, player, false)
-                                ) {
-                                    await cur.useCard({ name: "sha", isCard: true }, player, false);
-                                }
-                            }
+                            player.storage.qichen_fuhun_n = n;
+                            await player.draw(n);
+                            await player.changeHujia(-n);
                         },
-                        "skill_id": "qichen_fuhun_main",
+                        "skill_id": "qichen_fuhun_dmg",
                         sub: true,
                         sourceSkill: "qichen_fuhun",
                         "_priority": 0,
                     },
-                    recover: {
-                        trigger: {
-                            source: "damageSource",
-                        },
+                    end: {
+                        trigger: { player: "damageEnd" },
                         forced: true,
                         popup: false,
-                        charlotte: true,
                         filter(event, player) {
-                            return (
-                                !!player.storage?.qichen_fuhun_sha_phase &&
-                                event.card?.name == "sha" &&
-                                event.player &&
-                                event.player.isIn() &&
-                                event.player != player
-                            );
+                            return player.isIn();
                         },
                         async content(event, trigger, player) {
-                            if (player.isIn()) {
-                                await player.recover();
+                            const hujiaCount = player.storage.qichen_fuhun_n ?? 0;
+                            delete player.storage.qichen_fuhun_n;
+                            const isNature = !!trigger.nature;
+                            if (isNature && trigger.num > 0) {
+                                player.logSkill("qichen_fuhun");
+                                await player
+                                    .chooseToDiscard(trigger.num, "he", true)
+                                    .set("prompt", "〖伏昏〗：弃置" + trigger.num + "张牌")
+                                    .forResult();
+                                await player.chooseUseTarget(
+                                    { name: "sha", nature: trigger.nature, isCard: true },
+                                    true,
+                                    false
+                                );
+                            }
+                            if (isNature && hujiaCount > 0) {
+                                player.popup("乘势", "fire");
+                                const source = trigger.source;
+                                const X = player.getCards("e").length;
+                                if (source && source.isIn() && X > 0) {
+                                    await source
+                                        .chooseToDiscard(X, "he", true)
+                                        .set("prompt", "〖伏昏·乘势〗：弃置" + X + "张牌")
+                                        .forResult();
+                                }
+                                const equips = player.getCards("e");
+                                if (equips.length) {
+                                    await player.gain(equips, "gain2");
+                                }
                             }
                         },
-                        "skill_id": "qichen_fuhun_recover",
+                        "skill_id": "qichen_fuhun_end",
                         sub: true,
                         sourceSkill: "qichen_fuhun",
                         "_priority": 0,
@@ -3245,16 +3165,21 @@ export const skills = {
                 subSkill: {
                     track: {
                         trigger: {
-                            global: "showCardsAfter",
+                            global: "showCards",
                         },
                         forced: true,
                         popup: false,
                         charlotte: true,
                         filter(event) {
-                            return event.cards?.length > 0;
+                            game.log("【嫉躁-track filter 进入】", "event.name:", event.name, "cards长度:", event.cards?.length ?? "无");
+                            const result = (event.cards?.length ?? 0) > 0;
+                            game.log("【嫉躁-track filter 返回】", result, "cards:", event.cards);
+                            return result;
                         },
                         content(event, trigger, player) {
+                            game.log(player, "【嫉躁-track content 进入】", "trigger.name:", trigger?.name, "trigger.cards:", trigger?.cards, "event.name:", event?.name, "event.cards:", event?.cards);
                             jizao_markShown(player, trigger.cards);
+                            game.log(player, "【嫉躁-track content 完成】");
                         },
                         "skill_id": "jizao_track",
                         sub: true,
@@ -3263,27 +3188,31 @@ export const skills = {
                     },
                     discard: {
                         trigger: {
-                            global: ["loseAfter", "loseAsyncAfter", "cardsDiscardAfter"],
+                            global: ["loseAfter", "loseAsyncAfter", "cardsDiscardAfter", "loseToDiscardpile"],
                         },
                         direct: true,
                         filter(event, player) {
+                            game.log(player, "【嫉躁-discard filter 进入】", "事件:", event.name);
                             if (player.isDisabledJudge()) {
+                                game.log(player, "【嫉躁-discard filter】", "isDisabledJudge=true 跳过");
                                 return false;
                             }
-                            return jizao_getDiscardCards(event).some(
-                                (card) =>
-                                    jizao_wasShown(player, card) &&
-                                    !player.storage.jizao_entered_discard?.includes(card.cardid)
-                            );
+                            const discarded = jizao_getDiscarded(event);
+                            const shown = player.storage.jizao_shown ?? [];
+                            const matched = discarded.filter(c => jizao_wasShown(player, c) && !player.storage.jizao_entered_discard?.includes(c.cardid));
+                            game.log(player, "【嫉躁-discard filter 结果】", "jizao_shown:", shown.slice(), "弃牌:", discarded.map(c => c.cardid), "命中:", matched.map(c => c.cardid), "返回:", matched.length > 0);
+                            return matched.length > 0;
                         },
                         async content(event, trigger, player) {
-                            const cards = jizao_getDiscardCards(trigger).filter(
+                            const cards = jizao_getDiscarded(trigger).filter(
                                 (card) =>
                                     jizao_wasShown(player, card) &&
                                     !player.storage.jizao_entered_discard.includes(card.cardid)
                             );
+                            game.log(player, "【嫉躁-discard content 进入】", "待处理牌:", cards.map(c => c.cardid));
                             for (const card of cards) {
                                 if (!player.isIn() || player.isDisabledJudge()) {
+                                    game.log(player, "【嫉躁-discard content】", "中断：player不在场或isDisabledJudge");
                                     break;
                                 }
                                 player.storage.jizao_entered_discard.push(card.cardid);
@@ -3291,6 +3220,7 @@ export const skills = {
                                     .chooseBool(get.prompt("jizao"), `是否用${get.translation(card)}蓄谋？`)
                                     .set("ai", () => true)
                                     .forResult();
+                                game.log(player, "【嫉躁-discard content】", "chooseBool:", result?.bool, "牌位置:", get.position(card, true));
                                 if (!result?.bool || get.position(card, true) !== "d") {
                                     continue;
                                 }
@@ -3312,12 +3242,14 @@ export const skills = {
                         direct: true,
                         filter(event, player, name) {
                             if (name == "shaMiss") {
-                                return true;
+                                return event.type == "card" && event.player === player;
                             }
                             if (event.type != "card" && event.name != "_wuxie") {
                                 return false;
                             }
-                            return !!event.card;
+                            const neutralizeEvent = event._neutralize_event;
+                            if (!neutralizeEvent || neutralizeEvent.type != "card") return false;
+                            return neutralizeEvent.player === player;
                         },
                         async content(event, trigger, player) {
                             if (!player.countCards("h")) {
@@ -3332,7 +3264,24 @@ export const skills = {
                                 return;
                             }
                             player.logSkill("jizao");
+                            // showCards 前就同步写入，不依赖 track 子技能的异步触发时序
+                            jizao_markShown(player, result.cards);
                             await player.showCards(result.cards, get.translation(player) + "发动了【嫉躁】");
+                            // 展示完毕后检查是否已在弃牌堆（覆盖"cardsDiscard 早于 showCards"的时序场景）
+                            for (const card of result.cards) {
+                                if (get.position(card, true) !== "d") continue;
+                                if (player.storage.jizao_entered_discard?.includes(card.cardid)) continue;
+                                if (!player.isIn() || player.isDisabledJudge()) break;
+                                player.storage.jizao_entered_discard.push(card.cardid);
+                                const choice = await player
+                                    .chooseBool(get.prompt("jizao"), `是否用${get.translation(card)}蓄谋？`)
+                                    .set("ai", () => true)
+                                    .forResult();
+                                if (!choice?.bool || get.position(card, true) !== "d") continue;
+                                player.$gain2(card, false);
+                                await game.delayx();
+                                await player.addJudge({ name: "xumou_jsrg" }, [card]);
+                            }
                         },
                         "skill_id": "jizao_show",
                         sub: true,
@@ -3361,7 +3310,6 @@ export const skills = {
             },
             fuyi: {
                 enable: "phaseUse",
-                usable: 1,
                 filter(event, player) {
                     if (!player.countCards("h")) {
                         return false;
@@ -3419,7 +3367,7 @@ export const skills = {
                     ];
                     await first.showCards(firstCardResult.cards, get.translation(first) + "展示了手牌");
                     await player.showCards(playerCardResult.cards, get.translation(player) + "展示了手牌");
-                    await player.showCards(thirdCardResult.cards, get.translation(third) + "展示了牌");
+                    await third.showCards(thirdCardResult.cards, get.translation(third) + "展示了牌");
                     const colors = shown.map((entry) => get.color(entry.card));
                     const allSame = colors.every((color) => color === colors[0]);
                     if (allSame) {
@@ -3432,27 +3380,36 @@ export const skills = {
                         }
                         return;
                     }
-                    player.addTempSkill("fuyi_debuff", "phaseAfter");
-                    const minority = fuyi_getMinorityEntry(shown);
-                    if (minority && minority.owner !== player) {
-                        await player.swapHandcards(minority.owner);
+                    const shownThisTurn = game.filterPlayer(p => {
+                        if (p === player) return false;
+                        return game.getGlobalHistory("everything", evt =>
+                            evt.name === "showCards" && evt.player === p && evt.cards?.length > 0
+                        ).length > 0;
+                    });
+                    if (shownThisTurn.length) {
+                        const swapResult = await player
+                            .chooseTarget("浮易：选择一名本回合展示过牌的角色", true, (card, p, target) =>
+                                shownThisTurn.includes(target)
+                            )
+                            .set("ai", target => get.attitude(player, target))
+                            .forResult();
+                        if (swapResult?.bool && swapResult.targets?.length) {
+                            const swapTarget = swapResult.targets[0];
+                            const zoneResult = await player
+                                .chooseControl("手牌区", "装备区", "判定区")
+                                .set("prompt", "浮易：选择交换的区域")
+                                .set("ai", () => "手牌区")
+                                .forResult();
+                            const zone = { "手牌区": "h", "装备区": "e", "判定区": "j" }[zoneResult.control];
+                            const playerCards = player.getCards(zone);
+                            const targetCards = swapTarget.getCards(zone);
+                            const playerGets = targetCards.length;
+                            const playerGives = playerCards.length;
+                            if (playerCards.length) await swapTarget.gain(playerCards, player, "give");
+                            if (targetCards.length) await player.gain(targetCards, swapTarget, "give");
+                            if (playerGets > playerGives) player.tempBanSkill("fuyi");
+                        }
                     }
-                },
-                subSkill: {
-                    debuff: {
-                        charlotte: true,
-                        mod: {
-                            cardUsable(card, player, num) {
-                                if (card.name == "sha") {
-                                    return num - 1;
-                                }
-                            },
-                        },
-                        "skill_id": "fuyi_debuff",
-                        sub: true,
-                        sourceSkill: "fuyi",
-                        "_priority": 0,
-                    },
                 },
                 ai: {
                     order: 7,
@@ -3466,6 +3423,124 @@ export const skills = {
                     },
                 },
                 "skill_id": "fuyi",
+                "_priority": 0,
+            },
+            pingpo: {
+                locked: true,
+                mark: true,
+                marktext: "迫",
+                intro: {
+                    content(storage, player) {
+                        const edible = (player.storage.pingpo_edible_round ?? []).map(n => get.translation(n)).join("、") || "无";
+                        const recast = (player.storage.pingpo_recast_names ?? []).map(n => get.translation(n)).join("、") || "无";
+                        return `本轮额外视为可食用牌的牌名有：${edible}<br>本回合改变了使用方式的牌名有：${recast}`;
+                    },
+                },
+                trigger: { player: ["loseHpAfter", "phaseUseBegin"] },
+                forced: true,
+                async content(event, trigger, player) {
+                    const hardcodedEdible = new Set(["jiu", "tao", "wugu", "shunshou", "taoyuan"]);
+                    const currentEdible = new Set([...hardcodedEdible, ...(player.storage.pingpo_edible_round ?? [])]);
+                    const currentRecast = new Set(player.storage.pingpo_recast_names ?? []);
+                    const allNames = lib.inpile.filter(name => {
+                        const t = get.type(name), t2 = get.type2(name);
+                        if (t !== "basic" && !(t === "trick" && t2 !== "delay_trick")) return false;
+                        return !currentEdible.has(name) || !currentRecast.has(name);
+                    });
+                    const { links } = await player
+                        .chooseButton(["评迫：声明一种牌名", [allNames, "vcard"]], true)
+                        .set("ai", button => get.player().getUseValue({ name: button.link[2], isCard: true }))
+                        .forResult();
+                    const cardName = links[0][2];
+                    const canOpt1 = !currentEdible.has(cardName);
+                    const canOpt2 = !currentRecast.has(cardName);
+                    const controls = [];
+                    const choiceList = [];
+                    if (canOpt1) { controls.push("选项一"); choiceList.push("该牌名本轮视为可食用牌"); }
+                    if (canOpt2) { controls.push("选项二"); choiceList.push("该牌名本回合被使用时改为重铸并视为使用之"); }
+                    if (canOpt1 && canOpt2) { controls.push("背水"); choiceList.push("背水：减1点体力上限，依次执行以上所有选项"); }
+                    const { control } = await player
+                        .chooseControl(controls)
+                        .set("prompt", "评迫：选择一项")
+                        .set("choiceList", choiceList)
+                        .set("ai", () => controls[0])
+                        .forResult();
+                    game.log(player, "声明了", "#y" + get.translation(cardName), "，选择了", control);
+                    if (control === "背水") {
+                        await player.loseMaxHp();
+                    }
+                    if (control === "选项一" || control === "背水") {
+                        if (!Array.isArray(player.storage.pingpo_edible_round)) {
+                            player.storage.pingpo_edible_round = [];
+                        }
+                        player.storage.pingpo_edible_round.push(cardName);
+                        player.markSkill("pingpo");
+                    }
+                    if (control === "选项二" || control === "背水") {
+                        if (!Array.isArray(player.storage.pingpo_recast_names)) {
+                            player.storage.pingpo_recast_names = [];
+                        }
+                        player.storage.pingpo_recast_names.push(cardName);
+                        player.markSkill("pingpo");
+                    }
+                },
+                group: ["pingpo_recast", "pingpo_clear_round", "pingpo_clear_phase"],
+                subSkill: {
+                    recast: {
+                        charlotte: true,
+                        trigger: { player: "useCardBefore" },
+                        forced: true,
+                        popup: false,
+                        firstDo: true,
+                        filter(event, player) {
+                            const names = player.storage.pingpo_recast_names;
+                            return Array.isArray(names) && names.includes(event.card?.name) && event.cards?.some(c => !c.isCard);
+                        },
+                        async content(event, trigger, player) {
+                            const oldCard = trigger.card;
+                            const realCards = trigger.cards.filter(c => !c.isCard);
+                            if (realCards.length) await player.recast(realCards);
+                            trigger.card = { name: oldCard.name, isCard: true };
+                            if (oldCard.nature) trigger.card.nature = oldCard.nature;
+                            trigger.cards = [];
+                        },
+                        sub: true,
+                        sourceSkill: "pingpo",
+                        "skill_id": "pingpo_recast",
+                        "_priority": 0,
+                    },
+                    clear_round: {
+                        charlotte: true,
+                        trigger: { global: "roundStart" },
+                        forced: true,
+                        popup: false,
+                        silent: true,
+                        content(event, trigger, player) {
+                            delete player.storage.pingpo_edible_round;
+                            player.markSkill("pingpo");
+                        },
+                        sub: true,
+                        sourceSkill: "pingpo",
+                        "skill_id": "pingpo_clear_round",
+                        "_priority": 0,
+                    },
+                    clear_phase: {
+                        charlotte: true,
+                        trigger: { player: "phaseAfter" },
+                        forced: true,
+                        popup: false,
+                        silent: true,
+                        content(event, trigger, player) {
+                            delete player.storage.pingpo_recast_names;
+                            player.markSkill("pingpo");
+                        },
+                        sub: true,
+                        sourceSkill: "pingpo",
+                        "skill_id": "pingpo_clear_phase",
+                        "_priority": 0,
+                    },
+                },
+                "skill_id": "pingpo",
                 "_priority": 0,
             },
 };
