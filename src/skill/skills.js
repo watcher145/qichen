@@ -3526,7 +3526,7 @@ export const skills = {
                     },
                     clear_phase: {
                         charlotte: true,
-                        trigger: { player: "phaseAfter" },
+                        trigger: { global: "phaseAfter" },
                         forced: true,
                         popup: false,
                         silent: true,
@@ -3541,6 +3541,204 @@ export const skills = {
                     },
                 },
                 "skill_id": "pingpo",
+                "_priority": 0,
+            },
+            tanqu: {
+                trigger: {
+                    global: "damageBegin1",
+                },
+                usable: 1,
+                mark: true,
+                marktext: "弹",
+                intro: {
+                    content(storage, player) {
+                        const others = game.filterPlayer(p => p !== player && p.isIn());
+                        if (!others.length) return "无其他角色";
+                        const lines = others.map(p => {
+                            let count = 0;
+                            for (let i = p.actionHistory.length - 1; i >= 0; i--) {
+                                count += p.actionHistory[i].sourceDamage.length;
+                                if (p.actionHistory[i].isRound) break;
+                            }
+                            return get.translation(p) + "：" + count + "次";
+                        });
+                        return "本轮各角色造成伤害次数：\n" + lines.join("\n");
+                    },
+                },
+                filter(event, player) {
+                    const source = event.source;
+                    if (!source || !source.isIn()) return false;
+                    if (source === player) {
+                        return player.countDiscardableCards(player, "he") > 0 && game.hasPlayer(target => target !== player);
+                    }
+                    return source.countCards("he") > 0 && game.hasPlayer(target => target !== player && target !== source);
+                },
+                async content(event, trigger, player) {
+                    const source = trigger.source;
+                    if (!source || !source.isIn()) return;
+                    if (source === player) {
+                        player.logSkill("tanqu");
+                        const dr = await player.chooseToDiscard(1, "he", true).set("prompt", "弹曲：弃置一张牌").forResult();
+                        if (!dr.bool) return;
+                    } else {
+                        const cr = await source.chooseCard("he", true, 1).set("prompt", "弹曲：交给" + get.translation(player) + "一张牌").forResult();
+                        if (!cr.bool) return;
+                        await source.give(cr.cards, player);
+                        player.logSkill("tanqu", source);
+                    }
+                    const r2 = await player.chooseTarget("弹曲：选择一名除你外的角色代替伤害来源", true, (card, p, target) => target !== player && target !== trigger.source).set("ai", target => get.attitude(get.player(), target)).forResult();
+                    if (r2.bool && r2.targets?.length) {
+                        trigger.source = r2.targets[0];
+                        game.log(player, "〖弹曲〗将伤害来源改为", r2.targets[0]);
+                    }
+                },
+                group: ["tanqu_round_end", "tanqu_damage_mark"],
+                subSkill: {
+                    round_end: {
+                        trigger: {
+                            global: "roundEnd",
+                        },
+                        forced: true,
+                        async content(event, trigger, player) {
+                            const others = game.filterPlayer(p => p !== player && p.isIn());
+                            if (!others.length) return;
+                            let maxCount = 0;
+                            for (const p of others) {
+                                let c = 0;
+                                for (let i = p.actionHistory.length - 1; i >= 0; i--) {
+                                    c += p.actionHistory[i].sourceDamage.length;
+                                    if (p.actionHistory[i].isRound) break;
+                                }
+                                if (c > maxCount) maxCount = c;
+                            }
+                            const topPlayers = others.filter(p => {
+                                let c = 0;
+                                for (let i = p.actionHistory.length - 1; i >= 0; i--) {
+                                    c += p.actionHistory[i].sourceDamage.length;
+                                    if (p.actionHistory[i].isRound) break;
+                                }
+                                return c === maxCount;
+                            });
+                            topPlayers.sortBySeat();
+                            for (const target of topPlayers) {
+                                if (!target.isIn()) continue;
+                                const result = await target.chooseControl("调离并令弹曲玩家摸两张牌", "受到一点伤害")
+                                    .set("prompt", "〖弹曲〗：你上轮造成" + maxCount + "次伤害（全场最多），请选择一项")
+                                    .set("tanqu_owner", player)
+                                    .set("ai", () => {
+                                        const evt = _status.event;
+                                        const owner = evt.tanqu_owner;
+                                        return get.attitude(evt.player, owner) < 0 ? "受到一点伤害" : "调离并令弹曲玩家摸两张牌";
+                                    })
+                                    .forResult();
+                                if (result.control === "调离并令弹曲玩家摸两张牌") {
+                                    target.storage.tanqu_diaohan = game.roundNumber;
+                                    target.addTempSkill("diaohulishan", function (event, player, name) {
+                                        return name === "roundEnd" && game.roundNumber > player.storage.tanqu_diaohan;
+                                    });
+                                    await player.draw(2);
+                                } else {
+                                    await target.damage(1);
+                                }
+                            }
+                        },
+                        "skill_id": "tanqu_round_end",
+                        sub: true,
+                        sourceSkill: "tanqu",
+                        "_priority": 0,
+                    },
+                    damage_mark: {
+                        trigger: { global: "damage" },
+                        forced: true,
+                        popup: false,
+                        silent: true,
+                        charlotte: true,
+                        content(event, trigger, player) {
+                            player.markSkill("tanqu");
+                        },
+                        "skill_id": "tanqu_damage_mark",
+                        sub: true,
+                        sourceSkill: "tanqu",
+                        "_priority": 0,
+                    },
+                },
+                "skill_id": "tanqu",
+                "_priority": 0,
+            },
+            qichen_jielie: {
+                locked: true,
+                group: ["qichen_jielie_trig", "qichen_jielie_reset"],
+                subSkill: {
+                    trig: {
+                        trigger: {
+                            global: "damageSource",
+                        },
+                        direct: true,
+                        filter(event, player) {
+                            const src = event.source;
+                            if (!src || !src.isIn() || src === _status.currentPhase) return false;
+                            if (!Array.isArray(player.storage.qichen_jielie_round_first)) return true;
+                            return !player.storage.qichen_jielie_round_first.includes(src.playerid);
+                        },
+                        async content(event, trigger, player) {
+                            const src = trigger.source;
+                            if (!src || !src.isIn()) return;
+                            player.storage.qichen_jielie_round_first ??= [];
+                            player.storage.qichen_jielie_round_first.push(src.playerid);
+                            const result = await player.chooseControl("选项一", "选项二")
+                                .set("prompt", get.prompt("qichen_jielie", src))
+                                .set("prompt2", "选项一：将手牌摸至场上未调离角色数张，然后弃置轮次数张牌；选项二：" + get.translation(src) + "可以对你使用一张牌")
+                                .set("source", src)
+                                .set("ai", () => {
+                                    const evt = _status.event;
+                                    const src = evt.source;
+                                    if (get.attitude(evt.player, src) > 0) return "选项二";
+                                    return "选项一";
+                                })
+                                .forResult();
+                            if (result.control === "选项一") {
+                                const num = game.filterPlayer(p => p.isIn() && !p.hasSkill("diaohulishan")).length;
+                                await player.drawTo(num);
+                                const discardNum = Math.min(game.roundNumber, player.countDiscardableCards(player, "he"));
+                                if (discardNum > 0) await player.chooseToDiscard(discardNum, "he", true);
+                            }
+                            if (result.control === "选项二") {
+                                player.logSkill("qichen_jielie", src);
+                                const hasCard = src.countCards("hs", card => src.hasUseTarget(card, true, false) && src.canUse(card, player));
+                                if (hasCard > 0) {
+                                    const r2 = await src.chooseBool("〖讦裂〗是否对" + get.translation(player) + "使用一张牌？").set("ai", () => true).forResult();
+                                    if (r2.bool) {
+                                        const cardResult = await src.chooseCard("hs", false, card => src.hasUseTarget(card, true, false) && src.canUse(card, player)).set("prompt", "讦裂：选择一张牌对" + get.translation(player) + "使用").forResult();
+                                        if (cardResult.bool && cardResult.cards?.length) {
+                                            await src.useCard(cardResult.cards[0], player, false);
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        "skill_id": "qichen_jielie_trig",
+                        sub: true,
+                        sourceSkill: "qichen_jielie",
+                        "_priority": 0,
+                    },
+                    reset: {
+                        trigger: {
+                            global: "roundStart",
+                        },
+                        forced: true,
+                        popup: false,
+                        silent: true,
+                        charlotte: true,
+                        content(event, trigger, player) {
+                            player.storage.qichen_jielie_round_first = [];
+                        },
+                        "skill_id": "qichen_jielie_reset",
+                        sub: true,
+                        sourceSkill: "qichen_jielie",
+                        "_priority": 20,
+                    },
+                },
+                "skill_id": "qichen_jielie",
                 "_priority": 0,
             },
 };

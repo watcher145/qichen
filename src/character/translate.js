@@ -13,6 +13,7 @@ export const characterTranslate = {
 	qichen_sunxin: "庸孙歆",
 	qichen_zhaorong: "庸赵融",
 	qichen_dengyang: "佞邓飏",
+	qichen_zhangchu: "佞张俶",
 	// 武将前缀：须与上面对应武将译名开头一致，方可拆分着色（lib.namePrefix 在 precontent 中注册）
 	qichen_zhaoyi_prefix: "狂",
 	qichen_liuyan_prefix: "狂",
@@ -27,4 +28,5 @@ export const characterTranslate = {
 	qichen_sunxin_prefix: "庸",
 	qichen_zhaorong_prefix: "庸",
 	qichen_dengyang_prefix: "佞",
+	qichen_zhangchu_prefix: "佞",
 };

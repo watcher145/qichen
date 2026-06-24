@@ -12,4 +12,5 @@ export const characterTitle = {
 	qichen_sunxin: "伏昏莽陷",
 	qichen_zhaorong: "无才饭袋",
 	qichen_dengyang: "浮虚妒伥",
+	qichen_zhangchu: "弹讦自毙",
 };

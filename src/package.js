@@ -38,7 +38,7 @@ const characterSort = {
 	qichen_kuangchen: ["qichen_zhaoyi", "qichen_liuyan", "qichen_xuyou", "qichen_yufan"],
 	qichen_ershi: ["qichen_zhaofan", "qichen_xusi", "qichen_yanpu", "qichen_haopu"],
 	qichen_yongliao: ["qichen_maozeng", "qichen_laigong", "qichen_sunxin", "qichen_zhaorong"],
-	qichen_ningcong: ["qichen_dengyang"],
+	qichen_ningcong: ["qichen_dengyang", "qichen_zhangchu"],
 };
 
 /**

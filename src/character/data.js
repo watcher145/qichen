@@ -104,4 +104,12 @@ export const characterData = {
 		hujia: 0,
 		skills: ["jizao", "fuyi"],
 	},
+	qichen_zhangchu: {
+		sex: "male",
+		group: "wu",
+		hp: 3,
+		maxHp: 3,
+		hujia: 0,
+		skills: ["tanqu", "qichen_jielie"],
+	},
 };
