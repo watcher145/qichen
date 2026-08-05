@@ -1,35 +1,48 @@
 import { lib, game, ui, get, ai, _status } from "noname";
 import { getLeiluMarkIntro } from "../translate/dynamicTranslate.js";
 
-function jizao_markShown(player, cards) {
-	game.log(player, "【嫉躁-记录展示 前】", "待记入:", cards?.map(c => c.cardid) ?? "无", "已有:", player.storage.jizao_shown?.slice() ?? []);
-	player.storage.jizao_shown ??= [];
-	for (const card of cards ?? []) {
-		if (card?.cardid != null && !player.storage.jizao_shown.includes(card.cardid)) {
-			player.storage.jizao_shown.push(card.cardid);
-		}
+function jizao_markCard(card) {
+	if (card && !get.cardtag(card, "jizao")) {
+		card.addCardtag("jizao");
 	}
-	game.log(player, "【嫉躁-记录展示 后】", "jizao_shown:", player.storage.jizao_shown.slice());
 }
 
-
-function jizao_wasShown(player, card) {
-	return card?.cardid != null && player.storage.jizao_shown?.includes(card.cardid);
+function jizao_unmarkCard(card) {
+	if (card && get.cardtag(card, "jizao")) {
+		card.removeCardtag("jizao");
+	}
 }
 
 function jizao_getDiscarded(event) {
-	if (typeof event.getd === "function") {
-		const result = event.getd() ?? [];
-		game.log("【嫉躁-取弃牌 getd分支】", "事件:", event.name, "结果:", result.map(c => c.cardid));
-		return result;
-	}
-	const result = (event.cards ?? []).filter(c => get.position(c, true) === "d");
-	game.log("【嫉躁-取弃牌 cards分支】", "事件:", event.name, "event.cards长度:", event.cards?.length ?? 0, "在弃牌堆:", result.map(c => c.cardid));
-	return result;
+	return (event.cards ?? []).filter(card => get.position(card, true) === "d");
 }
 
-function fuyi_zoneCount(target) {
-	return target.countCards("h") + target.countCards("e") + target.countCards("j");
+function jizao_clearAll() {
+	const cids = ((_status.cardtag && _status.cardtag.jizao) || []).slice();
+	for (const player of game.filterPlayer()) {
+		for (const position of ["h", "e", "j", "x"]) {
+			player.getCards(position, card => cids.includes(card.cardid)).forEach(card => card.removeCardtag("jizao"));
+		}
+	}
+	game.broadcastAll(() => {
+		if (_status.cardtag) {
+			_status.cardtag.jizao = [];
+		}
+	});
+}
+
+function fuyi_getShownCards() {
+	return game
+		.getGlobalHistory("everything", evt => evt.name == "showCards" && evt.cards?.length > 0)
+		.map(evt => evt.cards)
+		.flat();
+}
+
+function fuyi_getShownZones(target, shown) {
+	return ["h", "e", "s"].filter(zone => {
+		const cards = target.getCards(zone);
+		return cards.length > 0 && cards.every(card => shown.includes(card));
+	});
 }
 
 
@@ -674,7 +687,7 @@ export const skills = {
                         return false;
                     }
                     const range = get.select(info.selectTarget);
-                    return range[1] != -1;
+                    return range[1] > 0;
                 },
                 trigger: {
                     global: "damageSource",
@@ -724,10 +737,12 @@ export const skills = {
                             delete player.storage.k_jugong_effect;
                         },
                         mod: {
-                            targetInRange() {
+                            targetInRange(card) {
+                                if (!lib.skill.k_jugong.isTargetCard(card)) return;
                                 return true;
                             },
-                            cardUsable() {
+                            cardUsable(card) {
+                                if (!lib.skill.k_jugong.isTargetCard(card)) return;
                                 return Infinity;
                             },
                             selectTarget(card, player, range) {
@@ -739,7 +754,7 @@ export const skills = {
                                 if (selected.includes(target)) {
                                     return;
                                 }
-                                if (range[1] == -1) {
+                                if (range[1] <= 0) {
                                     return;
                                 }
                                 range[0] = Math.max(range[0], Math.min(range[1], selected.length + 1));
@@ -3157,29 +3172,27 @@ export const skills = {
             },
             jizao: {
                 locked: true,
-                init(player) {
-                    player.storage.jizao_shown = [];
-                    player.storage.jizao_entered_discard = [];
-                },
                 group: ["jizao_track", "jizao_discard", "jizao_show", "jizao_clear"],
                 subSkill: {
                     track: {
                         trigger: {
-                            global: "showCards",
+                            global: "showCardsAfter",
                         },
                         forced: true,
                         popup: false,
+                        silent: true,
                         charlotte: true,
-                        filter(event) {
-                            game.log("【嫉躁-track filter 进入】", "event.name:", event.name, "cards长度:", event.cards?.length ?? "无");
-                            const result = (event.cards?.length ?? 0) > 0;
-                            game.log("【嫉躁-track filter 返回】", result, "cards:", event.cards);
-                            return result;
-                        },
                         content(event, trigger, player) {
-                            game.log(player, "【嫉躁-track content 进入】", "trigger.name:", trigger?.name, "trigger.cards:", trigger?.cards, "event.name:", event?.name, "event.cards:", event?.cards);
-                            jizao_markShown(player, trigger.cards);
-                            game.log(player, "【嫉躁-track content 完成】");
+                            if (trigger.name == "showCards") {
+                                const cards2 = trigger.cards;
+                                game.broadcastAll(function(cards3) {
+                                    cards3.forEach(function(card) {
+                                        if (card && !get.cardtag(card, "jizao")) {
+                                            card.addCardtag("jizao");
+                                        }
+                                    });
+                                }, cards2);
+                            }
                         },
                         "skill_id": "jizao_track",
                         sub: true,
@@ -3192,36 +3205,27 @@ export const skills = {
                         },
                         direct: true,
                         filter(event, player) {
-                            game.log(player, "【嫉躁-discard filter 进入】", "事件:", event.name);
                             if (player.isDisabledJudge()) {
-                                game.log(player, "【嫉躁-discard filter】", "isDisabledJudge=true 跳过");
                                 return false;
                             }
-                            const discarded = jizao_getDiscarded(event);
-                            const shown = player.storage.jizao_shown ?? [];
-                            const matched = discarded.filter(c => jizao_wasShown(player, c) && !player.storage.jizao_entered_discard?.includes(c.cardid));
-                            game.log(player, "【嫉躁-discard filter 结果】", "jizao_shown:", shown.slice(), "弃牌:", discarded.map(c => c.cardid), "命中:", matched.map(c => c.cardid), "返回:", matched.length > 0);
-                            return matched.length > 0;
+                            return jizao_getDiscarded(event).some(card => get.cardtag(card, "jizao"));
                         },
                         async content(event, trigger, player) {
-                            const cards = jizao_getDiscarded(trigger).filter(
-                                (card) =>
-                                    jizao_wasShown(player, card) &&
-                                    !player.storage.jizao_entered_discard.includes(card.cardid)
-                            );
-                            game.log(player, "【嫉躁-discard content 进入】", "待处理牌:", cards.map(c => c.cardid));
+                            const cards = jizao_getDiscarded(trigger).filter(card => get.cardtag(card, "jizao"));
                             for (const card of cards) {
                                 if (!player.isIn() || player.isDisabledJudge()) {
-                                    game.log(player, "【嫉躁-discard content】", "中断：player不在场或isDisabledJudge");
                                     break;
                                 }
-                                player.storage.jizao_entered_discard.push(card.cardid);
+                                if (get.position(card, true) !== "d") {
+                                    jizao_unmarkCard(card);
+                                    continue;
+                                }
+                                jizao_unmarkCard(card);
                                 const result = await player
                                     .chooseBool(get.prompt("jizao"), `是否用${get.translation(card)}蓄谋？`)
                                     .set("ai", () => true)
                                     .forResult();
-                                game.log(player, "【嫉躁-discard content】", "chooseBool:", result?.bool, "牌位置:", get.position(card, true));
-                                if (!result?.bool || get.position(card, true) !== "d") {
+                                if (!result?.bool) {
                                     continue;
                                 }
                                 player.logSkill("jizao");
@@ -3264,24 +3268,9 @@ export const skills = {
                                 return;
                             }
                             player.logSkill("jizao");
-                            // showCards 前就同步写入，不依赖 track 子技能的异步触发时序
-                            jizao_markShown(player, result.cards);
+                            // showCards 前就同步打上标记，不依赖 track 子技能的异步触发时序
+                            jizao_markCard(result.cards[0]);
                             await player.showCards(result.cards, get.translation(player) + "发动了【嫉躁】");
-                            // 展示完毕后检查是否已在弃牌堆（覆盖"cardsDiscard 早于 showCards"的时序场景）
-                            for (const card of result.cards) {
-                                if (get.position(card, true) !== "d") continue;
-                                if (player.storage.jizao_entered_discard?.includes(card.cardid)) continue;
-                                if (!player.isIn() || player.isDisabledJudge()) break;
-                                player.storage.jizao_entered_discard.push(card.cardid);
-                                const choice = await player
-                                    .chooseBool(get.prompt("jizao"), `是否用${get.translation(card)}蓄谋？`)
-                                    .set("ai", () => true)
-                                    .forResult();
-                                if (!choice?.bool || get.position(card, true) !== "d") continue;
-                                player.$gain2(card, false);
-                                await game.delayx();
-                                await player.addJudge({ name: "xumou_jsrg" }, [card]);
-                            }
                         },
                         "skill_id": "jizao_show",
                         sub: true,
@@ -3294,10 +3283,10 @@ export const skills = {
                         },
                         forced: true,
                         popup: false,
+                        silent: true,
                         charlotte: true,
                         content(event, trigger, player) {
-                            player.storage.jizao_shown = [];
-                            player.storage.jizao_entered_discard = [];
+                            jizao_clearAll();
                         },
                         "skill_id": "jizao_clear",
                         sub: true,
@@ -3310,115 +3299,99 @@ export const skills = {
             },
             fuyi: {
                 enable: "phaseUse",
+                trigger: {
+                    player: "damageEnd",
+                    source: "damageSource",
+                },
                 filter(event, player) {
-                    if (!player.countCards("h")) {
+                    if (!game.hasPlayer(target => target.countCards("hes") > 0)) {
                         return false;
                     }
-                    return game.hasPlayer((target) => target !== player && fuyi_zoneCount(target) > 0);
+                    if (event.name == "chooseToUse") {
+                        return !player.hasSkill("fuyi_used", null, null, false);
+                    }
+                    return true;
+                },
+                check(event, player) {
+                    const shown = fuyi_getShownCards();
+                    return game.hasPlayer(target => target !== player && fuyi_getShownZones(target, shown).length > 0);
                 },
                 async content(event, trigger, player) {
-                    const firstResult = await player
-                        .chooseTarget(get.prompt("fuyi"), "选择一名有手牌的角色", true, (card, p, target) => target.countCards("h") > 0)
-                        .set("ai", (target) => get.attitude(player, target))
+                    if (!trigger) {
+                        player.addTempSkill("fuyi_used", "phaseUseAfter");
+                    }
+                    const targetResult = await player
+                        .chooseTarget(get.prompt("fuyi"), "选择一名角色，展示其一张牌", (card, p, target) => target.countCards("hes") > 0)
+                        .set("ai", target => get.attitude(player, target))
                         .forResult();
-                    if (!firstResult?.bool || !firstResult.targets?.length) {
+                    if (!targetResult?.bool || !targetResult.targets?.length) {
                         return;
                     }
-                    const first = firstResult.targets[0];
-                    const firstCardResult = await first
-                        .chooseCard("h", true, 1)
-                        .set("prompt", "浮易：展示一张手牌")
-                        .set("ai", (card) => 6 - get.value(card))
+                    const showTarget = targetResult.targets[0];
+                    const cardResult = await player
+                        .choosePlayerCard(showTarget, get.prompt("fuyi", showTarget), "hes", true)
+                        .set("ai", button => 6 - get.value(button.link))
                         .forResult();
-                    if (!firstCardResult?.bool || !firstCardResult.cards?.length) {
+                    if (!cardResult?.bool || !cardResult.cards?.length) {
                         return;
                     }
-                    const playerCardResult = await player
-                        .chooseCard("h", true, 1)
-                        .set("prompt", "浮易：展示一张手牌")
-                        .set("ai", (card) => 6 - get.value(card))
+                    player.logSkill("fuyi", showTarget);
+                    await player.showCards(cardResult.cards, get.translation(player) + "对" + (player == showTarget ? "自己" : get.translation(showTarget)) + "发动了【浮易】");
+                    const shown = fuyi_getShownCards();
+                    const candidates = game.filterPlayer(target => target !== player && fuyi_getShownZones(target, shown).length > 0);
+                    if (!candidates.length) {
+                        return;
+                    }
+                    const swapResult = await player
+                        .chooseTarget("浮易：选择一名区域牌均被展示过的角色进行交换", (card, p, target) => candidates.includes(target))
+                        .set("ai", target => get.attitude(player, target))
                         .forResult();
-                    if (!playerCardResult?.bool || !playerCardResult.cards?.length) {
+                    if (!swapResult?.bool || !swapResult.targets?.length) {
                         return;
                     }
-                    const thirdResult = await player
-                        .chooseTarget(get.prompt("fuyi"), "选择另一名区域内有牌的角色", true, (card, p, target) => {
-                            return target !== p && target !== first && fuyi_zoneCount(target) > 0;
-                        })
-                        .set("ai", (target) => get.attitude(player, target))
-                        .forResult();
-                    if (!thirdResult?.bool || !thirdResult.targets?.length) {
-                        return;
-                    }
-                    const third = thirdResult.targets[0];
-                    const thirdCardResult = await player
-                        .choosePlayerCard(third, "hej", true, 1)
-                        .set("prompt", `浮易：展示${get.translation(third)}区域内的一张牌`)
-                        .set("ai", (button) => 6 - get.value(button.link))
-                        .forResult();
-                    if (!thirdCardResult?.bool || !thirdCardResult.cards?.length) {
-                        return;
-                    }
-                    player.logSkill("fuyi", [first, third]);
-                    const shown = [
-                        { owner: first, card: firstCardResult.cards[0] },
-                        { owner: player, card: playerCardResult.cards[0] },
-                        { owner: third, card: thirdCardResult.cards[0] },
-                    ];
-                    await first.showCards(firstCardResult.cards, get.translation(first) + "展示了手牌");
-                    await player.showCards(playerCardResult.cards, get.translation(player) + "展示了手牌");
-                    await third.showCards(thirdCardResult.cards, get.translation(third) + "展示了牌");
-                    const colors = shown.map((entry) => get.color(entry.card));
-                    const allSame = colors.every((color) => color === colors[0]);
-                    if (allSame) {
-                        if (player.countCards("h")) {
-                            await player.showHandcards(get.translation(player) + "发动了【浮易】");
-                        }
-                        const toGain = shown.filter((entry) => entry.owner !== player).map((entry) => entry.card);
-                        if (toGain.length) {
-                            await player.gain(toGain, "gain2");
-                        }
-                        return;
-                    }
-                    const shownThisTurn = game.filterPlayer(p => {
-                        if (p === player) return false;
-                        return game.getGlobalHistory("everything", evt =>
-                            evt.name === "showCards" && evt.player === p && evt.cards?.length > 0
-                        ).length > 0;
-                    });
-                    if (shownThisTurn.length) {
-                        const swapResult = await player
-                            .chooseTarget("浮易：选择一名本回合展示过牌的角色", true, (card, p, target) =>
-                                shownThisTurn.includes(target)
-                            )
-                            .set("ai", target => get.attitude(player, target))
+                    const swapTarget = swapResult.targets[0];
+                    const zones = fuyi_getShownZones(swapTarget, shown);
+                    let zone;
+                    if (zones.length > 1) {
+                        const zoneNames = {
+                            h: "手牌区",
+                            e: "装备区",
+                            s: "特殊区",
+                        };
+                        const zoneResult = await player
+                            .chooseControl(zones.map(z => zoneNames[z]))
+                            .set("prompt", "浮易：选择交换的区域")
+                            .set("ai", () => zones.includes("h") ? "手牌区" : zones[0])
                             .forResult();
-                        if (swapResult?.bool && swapResult.targets?.length) {
-                            const swapTarget = swapResult.targets[0];
-                            const zoneResult = await player
-                                .chooseControl("手牌区", "装备区", "判定区")
-                                .set("prompt", "浮易：选择交换的区域")
-                                .set("ai", () => "手牌区")
-                                .forResult();
-                            const zone = { "手牌区": "h", "装备区": "e", "判定区": "j" }[zoneResult.control];
-                            const playerCards = player.getCards(zone);
-                            const targetCards = swapTarget.getCards(zone);
-                            const playerGets = targetCards.length;
-                            const playerGives = playerCards.length;
-                            if (playerCards.length) await swapTarget.gain(playerCards, player, "give");
-                            if (targetCards.length) await player.gain(targetCards, swapTarget, "give");
-                            if (playerGets > playerGives) player.tempBanSkill("fuyi");
-                        }
+                        const zoneList = {
+                            "手牌区": "h",
+                            "装备区": "e",
+                            "特殊区": "s",
+                        };
+                        zone = zoneList[zoneResult.control];
+                    } else {
+                        zone = zones[0];
+                    }
+                    player.logSkill("fuyi", swapTarget);
+                    if (zone == "h") {
+                        await player.swapHandcards(swapTarget);
+                    } else if (zone == "e") {
+                        await player.swapEquip(swapTarget);
+                    } else {
+                        const myCards = player.getCards("s");
+                        const theirCards = swapTarget.getCards("s");
+                        if (myCards.length) await swapTarget.gain(myCards, player, "give");
+                        if (theirCards.length) await player.gain(theirCards, swapTarget, "give");
                     }
                 },
                 ai: {
                     order: 7,
                     result: {
                         player(player) {
-                            if (!player.countCards("h")) {
+                            if (!game.hasPlayer(target => target.countCards("hes") > 0)) {
                                 return 0;
                             }
-                            return game.hasPlayer((target) => target !== player && fuyi_zoneCount(target) > 0) ? 1 : 0;
+                            return 1;
                         },
                     },
                 },
