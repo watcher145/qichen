@@ -543,9 +543,9 @@ export const skills = {
                 intro: {
                     content(storage) {
                         if (storage) {
-                            return "转换技。出牌阶段限一次，阴：你摸一张牌，重复此流程至手牌有三种类型。本回合你以此法摸的牌无距离和次数限制。";
+                            return "转换技。出牌阶段限一次，阴：你摸一张牌，重复此流程至手牌数大于手牌中最小的点数。本回合你以此法摸的牌无距离和次数限制。";
                         }
-                        return "转换技。出牌阶段限一次，阳：你展示一种类型的手牌，弃置其余类型的手牌，然后摸等同于展示牌数的牌。本回合你以此法摸的牌无距离和次数限制。";
+                        return "转换技。出牌阶段限一次，阳：你展示一种颜色的手牌，弃置另一种颜色的手牌，然后摸展示数张牌。本回合你以此法摸的牌无距离和次数限制。";
                     },
                 },
                 init(player) {
@@ -553,19 +553,18 @@ export const skills = {
                         player.storage.kuangyan_effect = [];
                     }
                 },
-                getTypeList(player) {
-                    return player.getCards("h").map(card => get.type2(card, player)).filter(type => ["basic","trick","equip"].includes(type)).unique();
+                getColorList(player) {
+                    return player.getCards("h").map(card => get.color(card, player)).filter(color => color == "red" || color == "black").unique();
                 },
-                getTypeText(type) {
-                    const map = {
-                        basic: "基本牌",
-                        trick: "锦囊牌",
-                        equip: "装备牌",
-                    };
-                    return map[type] || get.translation(type);
+                getColorText(color) {
+                    return color == "red" ? "红色" : color == "black" ? "黑色" : get.translation(color);
+                },
+                getMinPoint(player) {
+                    const numbers = player.getCards("h").map(card => Number(get.number(card, player)) || 0);
+                    return numbers.length ? Math.min(...numbers) : 0;
                 },
                 canActivate(player) {
-                    return player.storage.kuangyan || lib.skill.kuangyan.getTypeList(player).length > 0;
+                    return player.storage.kuangyan || lib.skill.kuangyan.getColorList(player).length > 0;
                 },
                 recordDrawnCards(player, cards) {
                     const ids = cards.map(card => card.cardid).filter(Boolean);
@@ -581,31 +580,31 @@ export const skills = {
                 async activate(player) {
                     const skill = "kuangyan";
                     if (player.storage[skill]) {
-                        while (lib.skill.kuangyan.getTypeList(player).length < 3) {
+                        do {
                             const result = await player.draw().forResult();
                             const cards = result.cards || [];
                             if (!cards.length) {
                                 break;
                             }
                             lib.skill.kuangyan.recordDrawnCards(player, cards);
-                        }
+                        } while (player.countCards("h") <= lib.skill.kuangyan.getMinPoint(player));
                     } else {
-                        const types = lib.skill.kuangyan.getTypeList(player);
-                        if (!types.length) {
+                        const colors = lib.skill.kuangyan.getColorList(player);
+                        if (!colors.length) {
                             return false;
                         }
-                        let type = types[0];
-                        if (types.length > 1) {
-                            const result = await player.chooseButton(["狂言：选择要展示的类型", [types.map(item => [item, lib.skill.kuangyan.getTypeText(item)]), "textbutton"]], true).set("ai", button => {
-                                return player.countCards("h", card => get.type2(card, player) == button.link);
+                        let color = colors[0];
+                        if (colors.length > 1) {
+                            const result = await player.chooseButton(["狂言：选择要展示的颜色", [colors.map(item => [item, lib.skill.kuangyan.getColorText(item) + "手牌"]), "textbutton"]], true).set("ai", button => {
+                                return player.countCards("h", card => get.color(card, player) == button.link);
                             }).forResult();
                             if (!result.bool || !result.links?.length) {
                                 return false;
                             }
-                            type = result.links[0];
+                            color = result.links[0];
                         }
-                        const showCards = player.getCards("h", card => get.type2(card, player) == type);
-                        const discardCards = player.getCards("h", card => get.type2(card, player) != type);
+                        const showCards = player.getCards("h", card => get.color(card, player) == color);
+                        const discardCards = player.getCards("h", card => !showCards.includes(card));
                         if (!showCards.length) {
                             return false;
                         }
@@ -632,12 +631,14 @@ export const skills = {
                             if (player.storage.kuangyan) {
                                 return 1;
                             }
-                            const types = lib.skill.kuangyan.getTypeList(player);
-                            if (!types.length) {
+                            const colors = lib.skill.kuangyan.getColorList(player);
+                            if (!colors.length) {
                                 return 0;
                             }
-                            const max = Math.max(...types.map(type => player.countCards("h", card => get.type2(card, player) == type)));
-                            return max > 1 ? 1 : 0;
+                            const counts = colors.map(color => player.countCards("h", card => get.color(card, player) == color));
+                            const max = Math.max(...counts);
+                            const min = colors.length > 1 ? Math.min(...counts) : 0;
+                            return max > min ? 1 : 0;
                         },
                     },
                 },
@@ -689,17 +690,74 @@ export const skills = {
                     const range = get.select(info.selectTarget);
                     return range[1] > 0;
                 },
+                // 还原「事件发生前」某角色的手牌数
+                getHandBefore(event, current) {
+                    let num = current.countCards("h");
+                    const id = current.playerid;
+                    if (event.losing_map && event.losing_map[id]) {
+                        num += (event.losing_map[id][1] || []).length;
+                    } else if (typeof event.getl == "function") {
+                        const lost = event.getl(current);
+                        if (lost && Array.isArray(lost.hs)) {
+                            num += lost.hs.length;
+                        }
+                    }
+                    if (event.name == "gain" && Array.isArray(event.cards)) {
+                        num -= event.cards.filter((card) => current.getCards("h").includes(card)).length;
+                    } else if (typeof event.getg == "function") {
+                        const gained = event.getg(current);
+                        if (Array.isArray(gained)) {
+                            num -= gained.filter((card) => current.getCards("h").includes(card)).length;
+                        }
+                    }
+                    return num;
+                },
+                // 事件发生前的「手牌数唯一最多者」，并列则为 null
+                getMaxBefore(event) {
+                    let max = -1;
+                    let winner = null;
+                    let tie = false;
+                    for (const current of game.filterPlayer()) {
+                        const num = lib.skill.k_jugong.getHandBefore(event, current);
+                        if (num > max) {
+                            max = num;
+                            winner = current;
+                            tie = false;
+                        } else if (num == max) {
+                            tie = true;
+                        }
+                    }
+                    return tie ? null : winner;
+                },
+                // 本次事件中「新变为手牌数唯一最多」的其他角色
+                getNewMax(event, player) {
+                    const now = game.findPlayer((current) => current.isMaxHandcard(true));
+                    if (!now || now == player) {
+                        return null;
+                    }
+                    return lib.skill.k_jugong.getMaxBefore(event) == now ? null : now;
+                },
                 trigger: {
-                    global: "damageSource",
+                    global: ["gainAfter", "loseAfter", "loseAsyncAfter", "equipAfter", "addJudgeAfter", "addToExpansionAfter"],
                 },
                 direct: true,
                 filter(event, player) {
-                    const source = event.source;
-                    return source && source != player && source.isIn() && !source.hasSkill("k_jugong_used", null, null, false) && lib.skill.kuangyan.canActivate(player);
+                    if (event.name == "lose" && event.getlx === false) {
+                        return false;
+                    }
+                    if (event.parent && event.parent.name == "loseAsync") {
+                        return false;
+                    }
+                    if (!lib.skill.kuangyan.canActivate(player)) {
+                        return false;
+                    }
+                    return !!lib.skill.k_jugong.getNewMax(event, player);
                 },
                 async content(event, trigger, player) {
-                    const source = trigger.source;
-                    source.addTempSkill("k_jugong_used", "roundStart");
+                    const source = lib.skill.k_jugong.getNewMax(trigger, player);
+                    if (!source) {
+                        return;
+                    }
                     const result = await player.chooseBool(get.prompt("k_jugong", source), `发动一次【狂言】，然后令${get.translation(source)}下次使用【杀】或普通锦囊牌时需指定你为目标，且无距离和次数限制`).set("ai", () => {
                         return get.attitude(get.player(), source) < 0;
                     }).forResult();
@@ -715,13 +773,6 @@ export const skills = {
                     source.addSkill("k_jugong_effect");
                 },
                 subSkill: {
-                    used: {
-                        charlotte: true,
-                        "skill_id": "k_jugong_used",
-                        sub: true,
-                        sourceSkill: "k_jugong",
-                        "_priority": 0,
-                    },
                     effect: {
                         charlotte: true,
                         mark: true,
@@ -811,12 +862,23 @@ export const skills = {
                     return event.getl(player)?.cards2?.filterInD("d")?.length > 0;
                 },
                 async content(event, trigger, player) {
-                    const cards = trigger.getl(player).cards2.filterInD("d");
+                    let cards = trigger.getl(player).cards2.filterInD("d");
                     if (!cards.length) {
                         return;
                     }
+                    if (cards.length > 1) {
+                        const result = await player.chooseToMove("狭舌：将弃置的牌以任意顺序置于牌堆顶", true).set("list", [["牌堆顶", cards]]).set("reverse", _status.currentPhase?.next && get.attitude(player, _status.currentPhase.next) > 0).set("processAI", (list) => {
+                            const cards2 = list[0][1].slice(0);
+                            cards2.sort((a, b) => (_status.event.reverse ? 1 : -1) * (get.value(b, player) - get.value(a, player)));
+                            return [cards2];
+                        }).forResult();
+                        if (!result.bool) {
+                            return;
+                        }
+                        cards = result.moved[0].slice();
+                    }
                     game.log(player, "将", cards, "置于牌堆顶");
-                    await game.cardsGotoPile(cards, "insert");
+                    await game.cardsGotoPile(cards.reverse(), "insert");
                 },
                 "skill_id": "xiashe",
                 "_priority": 0,
